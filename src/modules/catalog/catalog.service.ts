@@ -20,7 +20,7 @@ export class CatalogService {
   ) {}
 
   /**
-   * M5-US1.: Menampilkan profil seluruh unit usaha BPU yang aktif
+   * M5-US1..: Menampilkan profil seluruh unit usaha BPU yang aktif
    */
   async getBusinessUnits(): Promise<BusinessUnitDto[]> {
     return this.m2Service.getActiveBusinessUnits();

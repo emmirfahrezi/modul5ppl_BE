@@ -1,6 +1,7 @@
 import { Injectable, Logger, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BusinessException } from '../../common/exceptions/business.exception';
+import { PartnerVisibilityService } from './partner-visibility.service';
 
 export interface ProductDto {
   id: string;
@@ -20,7 +21,7 @@ export interface ProductDto {
     rate: string;
   };
   unit_usaha_id?: number;
-  partner_id?: string;
+  partner_id?: number | string | null;
   image_url?: string;
   is_active: boolean;
   created_at?: string;
@@ -136,7 +137,10 @@ export class M4Service {
     },
   ];
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly partnerVisibility: PartnerVisibilityService,
+  ) {
     this.baseUrl =
       this.configService.get<string>('M4_BASE_URL') ||
       'https://araya-business-hub-m4.vercel.app/api/m4/v1';
@@ -144,11 +148,34 @@ export class M4Service {
       this.configService.get<string>('M4_SERVICE_KEY') || 'araya-m4-service-key-2026';
   }
 
+  /**
+   * Menghapus cache produk di memori (dipanggil saat event penangguhan/aktivasi partner M3)
+   */
+  invalidateCache(): void {
+    this.productsCache = null;
+    this.inFlightProducts = null;
+  }
+
+  private extractProductPartnerId(product: ProductDto): number | null {
+    const raw = product.partner_id ?? product.partner?.id;
+    if (raw === undefined || raw === null || raw === '') return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
   private applyFilters(
     items: ProductDto[],
+    suspendedPartnerIds: Set<number>,
     query?: { q?: string; unit_usaha_id?: number },
   ): ProductDto[] {
-    let results = items.filter((p) => p.is_active !== false);
+    let results = items.filter((p) => {
+      if (p.is_active === false) return false;
+      const partnerId = this.extractProductPartnerId(p);
+      if (partnerId !== null && suspendedPartnerIds.has(partnerId)) {
+        return false;
+      }
+      return true;
+    });
 
     if (query?.unit_usaha_id !== undefined && query?.unit_usaha_id !== null) {
       results = results.filter(
@@ -242,13 +269,35 @@ export class M4Service {
   }
 
   async getActiveProducts(query?: { q?: string; unit_usaha_id?: number }): Promise<ProductDto[]> {
-    const allProducts = await this.fetchAllActiveProductsFromM4();
-    return this.applyFilters(allProducts, query);
+    const [allProducts, suspendedPartnerIds] = await Promise.all([
+      this.fetchAllActiveProductsFromM4(),
+      this.partnerVisibility.getSuspendedPartnerIds(),
+    ]);
+    return this.applyFilters(allProducts, suspendedPartnerIds, query);
   }
 
   async getProductById(productId: string): Promise<ProductDto | null> {
     const products = await this.getActiveProducts();
     return products.find((p) => String(p.id) === String(productId)) || null;
+  }
+
+  /**
+   * Mengecek apakah salah satu product_id dalam daftar milik partner yang ditangguhkan
+   */
+  async hasSuspendedPartnerProduct(productIds: string[]): Promise<boolean> {
+    const suspendedPartnerIds = await this.partnerVisibility.getSuspendedPartnerIds();
+    if (suspendedPartnerIds.size === 0 || productIds.length === 0) {
+      return false;
+    }
+
+    const rawProducts = await this.fetchAllActiveProductsFromM4();
+    const idSet = new Set(productIds.map((id) => String(id)));
+
+    return rawProducts.some((p) => {
+      if (!idSet.has(String(p.id))) return false;
+      const partnerId = this.extractProductPartnerId(p);
+      return partnerId !== null && suspendedPartnerIds.has(partnerId);
+    });
   }
 
   /**

@@ -1,18 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class InboundEventDto {
   @ApiProperty({
     description: 'UUID unik untuk setiap event (idempotency)',
-    example: '6f1c2b9e-0d4a-4f7b-9a51-1e2c3d4f5a6b',
+    example: '8f3a1b2c-0d4a-4f7b-9a51-1e2c3d4f5a6b',
   })
   @IsNotEmpty({ message: 'event_id wajib diisi' })
-  @IsUUID('4', { message: 'event_id harus berupa UUID v4' })
+  @IsString({ message: 'event_id harus berupa string/UUID' })
   event_id: string;
 
   @ApiProperty({
-    description: 'Format data.kejadian huruf kecil lampau',
-    example: 'sale.paid',
+    description:
+      'Format data.kejadian huruf kecil lampau (contoh M3: partner.approved, partner.suspended, partner.activated)',
+    example: 'partner.suspended',
   })
   @IsNotEmpty({ message: 'event_type wajib diisi' })
   @IsString()
@@ -20,7 +21,7 @@ export class InboundEventDto {
 
   @ApiProperty({
     description: 'Modul pengirim event',
-    example: 'M4',
+    example: 'M3',
   })
   @IsNotEmpty({ message: 'source_module wajib diisi' })
   @IsString()
@@ -28,7 +29,7 @@ export class InboundEventDto {
 
   @ApiProperty({
     description: 'Waktu kejadian di modul pengirim (ISO 8601 dengan timezone)',
-    example: '2026-10-28T10:05:12+07:00',
+    example: '2026-12-08T10:30:00+07:00',
   })
   @IsNotEmpty({ message: 'occurred_at wajib diisi' })
   @IsString()
@@ -43,9 +44,15 @@ export class InboundEventDto {
 
   @ApiProperty({
     description: 'Data payload event',
-    example: { order_id: 125, status: 'lunas' },
+    example: {
+      partner_id: 12,
+      user_id: 41,
+      unit_usaha_id: 1,
+      name: 'Toko Roti Barokah',
+      category: 'Produk',
+      status: 'ditangguhkan',
+    },
   })
   @IsNotEmpty({ message: 'payload wajib diisi' })
   payload: any;
 }
-

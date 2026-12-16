@@ -199,6 +199,18 @@ export class CartService {
       );
     }
 
+    // Cegah checkout jika ada produk dari partner yang sedang ditangguhkan (M3 partner.suspended)
+    const hasSuspended = await this.m4Service.hasSuspendedPartnerProduct(
+      cart.items.map((item) => item.product_id),
+    );
+    if (hasSuspended) {
+      throw new BusinessException(
+        'PRODUCT_INACTIVE',
+        'Ada produk dari partner yang sedang ditangguhkan',
+        HttpStatus.CONFLICT,
+      );
+    }
+
     // Siapkan payload sesuai spesifikasi kontrak K-04
     const orderPayload = {
       customer_id: customerId,

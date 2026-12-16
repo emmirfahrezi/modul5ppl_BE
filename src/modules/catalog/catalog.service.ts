@@ -166,9 +166,10 @@ export class CatalogService {
 
     if (query.partner_id) {
       const targetPartner = query.partner_id.trim().toLowerCase();
-      products = products.filter(
-        (p) => p.partner_id && String(p.partner_id).toLowerCase() === targetPartner,
-      );
+      products = products.filter((p) => {
+        const pid = p.partner_id ?? p.partner?.id;
+        return pid !== undefined && pid !== null && String(pid).toLowerCase() === targetPartner;
+      });
     }
 
     if (query.min_price !== undefined) {

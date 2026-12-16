@@ -314,17 +314,18 @@ components:
         event_id:
           type: string
           format: uuid
-          example: 6f1c2b9e-0d4a-4f7b-9a51-1e2c3d4f5a6b
+          example: 8f3a1b2c-0d4a-4f7b-9a51-1e2c3d4f5a6b
         event_type:
           type: string
-          example: sale.paid
+          description: Event dari M3 (partner.approved, partner.suspended, partner.activated) atau modul lain
+          example: partner.suspended
         source_module:
           type: string
-          example: M6
+          example: M3
         occurred_at:
           type: string
           format: date-time
-          example: '2026-10-28T10:05:12+07:00'
+          example: '2026-12-08T10:30:00+07:00'
         recipient_role:
           type: string
           nullable: true
@@ -332,8 +333,12 @@ components:
         payload:
           type: object
           example:
-            sale_id: 88
-            total_amount: 85000
+            partner_id: 12
+            user_id: 41
+            unit_usaha_id: 1
+            name: Toko Roti Barokah
+            category: Produk
+            status: ditangguhkan
 
 paths:
   /catalog/overview:
@@ -362,7 +367,7 @@ paths:
   /catalog/partners:
     get:
       summary: Daftar mitra/partner BPU terverifikasi (Kontrak K-06)
-      description: Mengambil daftar mitra/partner BPU yang berstatus terverifikasi dari Modul M3 untuk etalase katalog customer
+      description: Mengambil daftar mitra/partner BPU yang berstatus terverifikasi dari Modul M3 untuk etalase katalog customer. Partner yang menerima event partner.suspended otomatis disembunyikan dan setiap partner menyertakan field report_url menuju halaman lapor M3 (/lapor/?partner_id=<id>).
       parameters:
         - name: q
           in: query
@@ -608,9 +613,22 @@ paths:
 
   /events:
     post:
-      summary: Webhook penerima event antarmodul (Bab 5 Panduan Integrasi)
+      summary: Webhook penerima event antarmodul (Bab 5 & Integrasi Penangguhan Partner M3)
+      description: |
+        Menerima event dari modul lain (termasuk M3):
+        - Memeriksa header `X-Service-Key`; bila kosong atau salah membalas HTTP 401.
+        - Idempotent berdasarkan `event_id`; bila sudah pernah diterima langsung membalas HTTP 200 dan diabaikan.
+        - `partner.approved` & `partner.activated`: menampilkan toko dan produk partner di katalog M5.
+        - `partner.suspended`: menyembunyikan toko dan semua produk partner dari katalog M5 serta mencegah checkout produknya.
       security:
         - serviceKey: []
+      parameters:
+        - name: X-Service-Key
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Kunci modul pengirim event (wajib valid)
       requestBody:
         required: true
         content:
@@ -619,5 +637,15 @@ paths:
               $ref: '#/components/schemas/InboundEvent'
       responses:
         '200':
-          description: Event berhasil diterima (idempotent, return 200 seketika)
+          description: Event berhasil diterima dan diproses (atau diabaikan jika event_id duplikat)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelopeSingle'
+        '401':
+          description: Header X-Service-Key tidak ditemukan atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 

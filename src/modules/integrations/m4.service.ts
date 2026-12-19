@@ -35,11 +35,56 @@ export interface CreateOrderPayload {
   items: { product_id: string; qty: number }[];
 }
 
+export interface CreateM4CheckoutPayload {
+  partner_id: string;
+  customer_name: string;
+  customer_phone: string;
+  shipping_address: string;
+  items: { product_service_id: string; quantity: number }[];
+}
+
 export interface OrderResponseDto {
-  id: number | string;
-  order_no: string;
-  status: string;
+  id?: number | string;
+  order_no?: string;
+  invoice_no?: string;
+  invoice_id?: string | number;
+  tracking_code?: string;
+  status?: string;
+  invoice_status?: string;
+  order_status?: string | null;
   total_amount: number;
+  [key: string]: any;
+}
+
+export interface M4TrackingResponseDto {
+  tracking_code: string;
+  invoice_no?: string;
+  invoice_status?: string;
+  order_no?: string | null;
+  order_status?: string | null;
+  total_amount?: number;
+  [key: string]: any;
+}
+
+export interface M4PaymentResponseDto {
+  payment_id?: number | string;
+  invoice_id?: number | string;
+  provider?: string;
+  amount?: number;
+  status?: string;
+  snap_token: string;
+  redirect_url: string;
+  [key: string]: any;
+}
+
+export interface M4ServiceRequestPayload {
+  partner_id: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string | null;
+  product_service_id?: string | null;
+  title: string;
+  notes?: string | null;
 }
 
 @Injectable()
@@ -234,12 +279,37 @@ export class M4Service {
 
           if (response.ok) {
             const result = await response.json();
-            const rawItems: ProductDto[] = Array.isArray(result) ? result : result.data || [];
+            const firstPageItems: ProductDto[] = Array.isArray(result) ? result : result.data || [];
+            const allItems: ProductDto[] = [...firstPageItems];
+
+            const totalPages = Number(result?.meta?.totalPages ?? result?.meta?.total_pages ?? 1);
+            if (totalPages > 1) {
+              const pagePromises: Promise<ProductDto[]>[] = [];
+              for (let p = 2; p <= totalPages; p++) {
+                const pageUrl = new URL(`${this.baseUrl}/products`);
+                pageUrl.searchParams.set('limit', '100');
+                pageUrl.searchParams.set('page', String(p));
+                pagePromises.push(
+                  fetch(pageUrl.toString(), {
+                    headers,
+                    signal: AbortSignal.timeout(6000),
+                  })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((j) => (Array.isArray(j) ? j : j?.data || []))
+                    .catch(() => []),
+                );
+              }
+              const extraPages = await Promise.all(pagePromises);
+              for (const pageItems of extraPages) {
+                allItems.push(...pageItems);
+              }
+            }
+
             this.productsCache = {
-              data: rawItems,
+              data: allItems,
               expiresAt: Date.now() + this.cacheTtlMs,
             };
-            return rawItems;
+            return allItems;
           } else {
             const errRes = await response.json().catch(() => null);
             this.logger.warn(
@@ -278,7 +348,46 @@ export class M4Service {
 
   async getProductById(productId: string): Promise<ProductDto | null> {
     const products = await this.getActiveProducts();
-    return products.find((p) => String(p.id) === String(productId)) || null;
+    const cached = products.find((p) => String(p.id) === String(productId));
+    if (cached) return cached;
+
+    // Fallback langsung ke GET /api/m4/v1/products/:id jika produk baru ditambahkan di M4
+    if (this.baseUrl) {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (this.serviceKey) {
+          headers['X-Service-Key'] = this.serviceKey;
+        }
+
+        const response = await fetch(
+          `${this.baseUrl}/products/${encodeURIComponent(String(productId))}`,
+          {
+            headers,
+            signal: AbortSignal.timeout(6000),
+          },
+        );
+
+        if (response.ok) {
+          const result = await response.json();
+          const item: ProductDto | null = result?.data || (result?.id ? result : null);
+          if (!item || item.is_active === false) return null;
+
+          const partnerId = this.extractProductPartnerId(item);
+          if (partnerId !== null && (await this.partnerVisibility.isPartnerSuspended(partnerId))) {
+            return null;
+          }
+          return item;
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Gagal mengambil detail produk ${productId} dari M4: ${err?.message || err}`,
+        );
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -300,8 +409,203 @@ export class M4Service {
     });
   }
 
+  private buildServiceKeyHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (this.serviceKey) {
+      headers['X-Service-Key'] = this.serviceKey;
+    }
+    return headers;
+  }
+
   /**
-   * Kontrak K-04: Membuat Order dari keranjang (M5 -> M4)
+   * Checkout produk Guest dari Modul 5 ke Modul 4 (API M4 terbaru)
+   * POST /api/m4/v1/checkouts (Auth: X-Service-Key)
+   * Menghasilkan Invoice + Order + tracking_code (8 digit angka)
+   */
+  async createCheckoutFromM5(payload: CreateM4CheckoutPayload): Promise<OrderResponseDto> {
+    if (!payload.items || payload.items.length === 0) {
+      throw new BusinessException(
+        'ITEMS_EMPTY',
+        'Keranjang masih kosong',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+
+    if (this.baseUrl) {
+      try {
+        const response = await fetch(`${this.baseUrl}/checkouts`, {
+          method: 'POST',
+          headers: this.buildServiceKeyHeaders(),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(10000),
+        });
+
+        const resData = await response.json().catch(() => null);
+
+        if (!response.ok) {
+          const errCode = resData?.error?.code || 'CHECKOUT_FAILED';
+          const errMsg = resData?.error?.message || 'Gagal memproses checkout di Modul M4';
+          const errFields = resData?.error?.fields || undefined;
+          throw new BusinessException(errCode, errMsg, response.status, errFields);
+        }
+
+        return resData?.data ?? resData;
+      } catch (err: any) {
+        if (err instanceof BusinessException) throw err;
+        this.logger.warn(
+          `Koneksi M4 POST /checkouts gagal, membuat simulasi lokal: ${err?.message || err}`,
+        );
+      }
+    }
+
+    // Fallback simulasi jika server M4 sedang offline/timeout
+    const availableProducts = await this.getActiveProducts();
+    const trackingCode = String(Math.floor(10000000 + Math.random() * 90000000));
+    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const seq = Math.floor(1000 + Math.random() * 9000);
+    const totalAmount = payload.items.reduce((acc, item) => {
+      const prod = availableProducts.find((p) => String(p.id) === String(item.product_service_id));
+      return acc + (prod ? Number(prod.price) * item.quantity : 50000 * item.quantity);
+    }, 0);
+
+    return {
+      id: Math.floor(100 + Math.random() * 900),
+      order_no: `ORD-${datePart}-${seq}`,
+      invoice_no: `INV-${datePart}-${seq}`,
+      tracking_code: trackingCode,
+      status: 'baru',
+      invoice_status: 'belum_lunas',
+      total_amount: totalAmount,
+    };
+  }
+
+  /**
+   * Lacak status tagihan & pesanan di M4 berdasarkan kode lacak 8 digit angka
+   * GET /api/m4/v1/track/{kode} (Auth: X-Service-Key)
+   */
+  async trackOrderByCode(kode: string): Promise<M4TrackingResponseDto> {
+    const cleanCode = String(kode || '').trim();
+    if (!/^\d{8}$/.test(cleanCode)) {
+      throw new BusinessException(
+        'VALIDATION_ERROR',
+        'Kode lacak harus berupa 8 digit angka.',
+        HttpStatus.BAD_REQUEST,
+        { kode: 'Masukkan kode lacak 8 digit angka yang valid.' },
+      );
+    }
+
+    try {
+      const response = await fetch(`${this.baseUrl}/track/${encodeURIComponent(cleanCode)}`, {
+        method: 'GET',
+        headers: this.buildServiceKeyHeaders(),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const resData = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const errCode = resData?.error?.code || 'TRACKING_FAILED';
+        const errMsg = resData?.error?.message || 'Gagal melacak status pesanan di Modul M4';
+        const errFields = resData?.error?.fields || undefined;
+        throw new BusinessException(errCode, errMsg, response.status, errFields);
+      }
+
+      return resData?.data ?? resData;
+    } catch (err: any) {
+      if (err instanceof BusinessException) throw err;
+      this.logger.error(`Gagal menghubungi M4 GET /track/${cleanCode}: ${err?.message || err}`);
+      throw new BusinessException(
+        'M4_UNAVAILABLE',
+        'Layanan pelacakan Modul M4 sedang tidak dapat dihubungi',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+  }
+
+  /**
+   * Buat sesi pembayaran Midtrans Snap via kode lacak 8 digit (Guest M5 -> M4)
+   * POST /api/m4/v1/track/{kode}/payments (Auth: X-Service-Key)
+   */
+  async createPaymentByTrackingCode(kode: string): Promise<M4PaymentResponseDto> {
+    const cleanCode = String(kode || '').trim();
+    if (!/^\d{8}$/.test(cleanCode)) {
+      throw new BusinessException(
+        'VALIDATION_ERROR',
+        'Kode lacak harus berupa 8 digit angka.',
+        HttpStatus.BAD_REQUEST,
+        { kode: 'Masukkan kode lacak 8 digit angka yang valid.' },
+      );
+    }
+
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/track/${encodeURIComponent(cleanCode)}/payments`,
+        {
+          method: 'POST',
+          headers: this.buildServiceKeyHeaders(),
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+
+      const resData = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const errCode = resData?.error?.code || 'PAYMENT_INIT_FAILED';
+        const errMsg =
+          resData?.error?.message || 'Gagal membuat sesi pembayaran Midtrans di Modul M4';
+        const errFields = resData?.error?.fields || undefined;
+        throw new BusinessException(errCode, errMsg, response.status, errFields);
+      }
+
+      return resData?.data ?? resData;
+    } catch (err: any) {
+      if (err instanceof BusinessException) throw err;
+      this.logger.error(
+        `Gagal menghubungi M4 POST /track/${cleanCode}/payments: ${err?.message || err}`,
+      );
+      throw new BusinessException(
+        'M4_UNAVAILABLE',
+        'Layanan pembayaran Modul M4 sedang tidak dapat dihubungi',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+  }
+
+  /**
+   * Meneruskan permintaan jasa dari Modul 5 ke Modul 4 (M4-US3)
+   * POST /api/m4/v1/service-requests (Auth: X-Service-Key)
+   */
+  async forwardServiceRequestToM4(payload: M4ServiceRequestPayload): Promise<any | null> {
+    if (!this.baseUrl) return null;
+
+    try {
+      const response = await fetch(`${this.baseUrl}/service-requests`, {
+        method: 'POST',
+        headers: this.buildServiceKeyHeaders(),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const resData = await response.json().catch(() => null);
+      if (response.ok) {
+        return resData?.data ?? resData;
+      }
+
+      this.logger.warn(
+        `M4 POST /service-requests merespons ${response.status}: ${resData?.error?.message || response.statusText}`,
+      );
+      return null;
+    } catch (err: any) {
+      this.logger.warn(`Gagal meneruskan service-request ke M4: ${err?.message || err}`);
+      return null;
+    }
+  }
+
+  /**
+   * Kontrak K-04 (kompatibilitas lama): Membuat Order dari keranjang (M5 -> M4)
    * POST /api/m4/v1/orders
    */
   async createOrderFromCart(

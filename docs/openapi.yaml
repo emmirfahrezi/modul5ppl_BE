@@ -160,12 +160,22 @@ components:
           example: "55000"
         tax_rate_id:
           type: string
+          nullable: true
           example: "44af499e-f146-4f05-a532-47f30cf9c534"
+        tax_rate:
+          type: integer
+          nullable: true
+          example: 0
         is_active:
           type: boolean
           example: true
+        unit_usaha_id:
+          type: integer
+          nullable: true
+          example: 3
         partner_id:
           type: string
+          nullable: true
           example: "00000000-0000-0000-0000-000000000001"
         tax_rates:
           type: object
@@ -402,6 +412,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessEnvelopeList'
 
+  /catalog/report-categories:
+    get:
+      summary: Daftar kategori laporan partner (M3-US4)
+      description: Mengembalikan daftar kategori laporan pembeli beserta label bahasa Indonesia sesuai kontrak Modul M3 untuk dropdown form lapor toko
+      responses:
+        '200':
+          description: Daftar kategori laporan berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelopeSingle'
+
   /catalog/partners/{id}:
     get:
       summary: Detail profil partner BPU (Kontrak K-06)
@@ -412,7 +434,7 @@ paths:
           required: true
           schema:
             type: string
-          example: PRT-20261108-A9F2
+          example: "1"
       responses:
         '200':
           description: Detail profil partner berhasil diambil
@@ -422,6 +444,78 @@ paths:
                 $ref: '#/components/schemas/SuccessEnvelopeSingle'
         '404':
           description: Partner tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /catalog/partners/{id}/reports:
+    post:
+      summary: Laporkan toko/partner BPU ke Modul M3 (Publik / M3-US4)
+      description: |
+        Publik (tanpa login). Meneruskan laporan pembeli terhadap toko/partner terverifikasi ke `POST /api/m3/v1/partners/{id}/reports`.
+        Satu perangkat hanya dapat melaporkan toko yang sama sekali per hari (`409 REPORT_DUPLICATE`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID integer partner dari Modul M3
+          schema:
+            type: string
+          example: "1"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - kategori
+              properties:
+                kategori:
+                  type: string
+                  enum:
+                    - pesanan_tidak_dikirim
+                    - produk_tidak_sesuai
+                    - produk_dilarang
+                    - penipuan
+                    - toko_tidak_bisa_dihubungi
+                    - informasi_palsu
+                    - lainnya
+                  example: pesanan_tidak_dikirim
+                keterangan:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                  description: Wajib diisi jika kategori = lainnya
+                  example: null
+      responses:
+        '201':
+          description: Laporan pembeli berhasil disimpan oleh Modul M3
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelopeSingle'
+        '404':
+          description: Partner tidak ditemukan atau belum terverifikasi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Perangkat ini sudah melaporkan toko yang sama hari ini (REPORT_DUPLICATE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Kategori tidak valid atau keterangan kosong untuk kategori lainnya
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Melebihi batas laporan per jam (TOO_MANY_REQUESTS)
           content:
             application/json:
               schema:
@@ -578,9 +672,10 @@ paths:
 
   /cart/checkout:
     post:
-      summary: Checkout keranjang menjadi Order ke Modul M4 (M5-US4 / Kontrak K-04)
-      security:
-        - bearerAuth: []
+      summary: Guest Checkout keranjang menjadi Invoice, Order, & Kode Lacak 8 digit di Modul M4 (M5-US4)
+      description: |
+        Publik (Guest Mode, tanpa login). Memvalidasi keranjang tidak kosong dan tidak mengandung produk partner tertangguhkan, lalu meneruskan checkout ke `POST /api/m4/v1/checkouts` menggunakan `X-Service-Key`.
+        Mengembalikan `tracking_code` (8 digit angka) yang kemudian dipakai untuk melacak pesanan (`GET /track/{kode}`) dan membayar via Midtrans (`POST /track/{kode}/payments`).
       requestBody:
         required: false
         content:
@@ -588,24 +683,101 @@ paths:
             schema:
               type: object
               properties:
+                partner_id:
+                  type: string
+                  description: ID Partner Produk tujuan (opsional, otomatis diambil dari produk di keranjang)
+                  example: "12"
+                customer_name:
+                  type: string
+                  example: Andi Wijaya
+                customer_phone:
+                  type: string
+                  example: "+6281234567890"
+                shipping_address:
+                  type: string
+                  example: Jl. Setiabudhi No. 193, Bandung
                 source:
                   type: string
                   example: website
       responses:
         '201':
-          description: Order berhasil terbentuk di Modul M4
+          description: Checkout berhasil membentuk invoice, order, dan kode lacak 8 digit di Modul M4
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessEnvelopeSingle'
+        '409':
+          description: Produk tidak aktif / partner sedang ditangguhkan (PRODUCT_INACTIVE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: Keranjang masih kosong (ITEMS_EMPTY)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          description: Customer belum login (UNAUTHENTICATED)
+
+  /track/{kode}:
+    get:
+      summary: Lacak status tagihan & pesanan by kode lacak 8 digit (Guest M5 -> M4)
+      description: Publik (Guest Mode). Backend M5 meneruskan permintaan ke `GET /api/m4/v1/track/{kode}` menggunakan `X-Service-Key`.
+      parameters:
+        - name: kode
+          in: path
+          required: true
+          description: Kode lacak 8 digit angka hasil checkout
+          schema:
+            type: string
+            example: "12345678"
+      responses:
+        '200':
+          description: Status tracking invoice & order ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelopeSingle'
+        '400':
+          description: Format kode lacak bukan 8 digit angka
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Kode lacak tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /track/{kode}/payments:
+    post:
+      summary: Buat sesi pembayaran Midtrans Snap via kode lacak 8 digit (Guest M5 -> M4)
+      description: Publik (Guest Mode). Backend M5 meneruskan permintaan ke `POST /api/m4/v1/track/{kode}/payments` menggunakan `X-Service-Key` dan mengembalikan `snap_token` serta `redirect_url` Midtrans Sandbox ke FE M5.
+      parameters:
+        - name: kode
+          in: path
+          required: true
+          description: Kode lacak 8 digit angka hasil checkout
+          schema:
+            type: string
+            example: "12345678"
+      responses:
+        '201':
+          description: Sesi pembayaran Midtrans Snap berhasil dibuat (snap_token & redirect_url)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelopeSingle'
+        '400':
+          description: Format kode lacak bukan 8 digit angka
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Terlalu banyak percobaan pembayaran
           content:
             application/json:
               schema:

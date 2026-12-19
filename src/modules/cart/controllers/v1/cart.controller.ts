@@ -94,8 +94,9 @@ export class CartController {
   @Public()
   @Post('checkout')
   @ApiOperation({
-    summary: 'Checkout keranjang menjadi Order ke Modul M4 (M5-US4 / Kontrak K-04)',
-    description: 'Validasi keranjang (ITEMS_EMPTY bila kosong), lalu kirim order ke Modul M4 dan kosongkan keranjang',
+    summary: 'Guest Checkout keranjang ke Modul M4 (M5-US4 -> POST /api/m4/v1/checkouts)',
+    description:
+      'Validasi keranjang (ITEMS_EMPTY bila kosong), lalu kirim checkout ke POST /api/m4/v1/checkouts dengan X-Service-Key untuk membentuk Invoice + Order + tracking_code 8 digit, lalu kosongkan keranjang',
   })
   async checkout(
     @Body() dto: CheckoutDto,

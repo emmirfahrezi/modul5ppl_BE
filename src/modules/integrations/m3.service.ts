@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { BusinessException } from '../../common/exceptions/business.exception';
 import { PartnerVisibilityService } from './partner-visibility.service';
 
 export interface PartnerDto {
@@ -364,5 +365,78 @@ export class M3Service {
           String(p.partner_id).toLowerCase() === str,
       ) || null
     );
+  }
+
+  /**
+   * Meneruskan laporan pembeli terhadap toko/partner terverifikasi ke Modul M3 (M3-US4)
+   * POST /api/m3/v1/partners/{id}/reports (Publik, tanpa login)
+   */
+  async reportPartner(
+    idOrPartnerId: string | number,
+    payload: { kategori: string; keterangan?: string | null },
+    clientMeta?: { userAgent?: string; forwardedFor?: string },
+  ) {
+    // Jika FE mengirim kode partner_id (mis. PRT-...), cari id integer-nya dari daftar partner M3
+    let numericId = Number(idOrPartnerId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      const partner = await this.getPartnerById(idOrPartnerId);
+      if (!partner) {
+        throw new BusinessException(
+          'NOT_FOUND',
+          `Partner ${idOrPartnerId} tidak ditemukan`,
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      numericId = Number(partner.id);
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    if (clientMeta?.userAgent) {
+      headers['User-Agent'] = clientMeta.userAgent;
+    }
+    if (clientMeta?.forwardedFor) {
+      headers['X-Forwarded-For'] = clientMeta.forwardedFor;
+    }
+
+    try {
+      const response = await fetch(`${this.baseUrl}/partners/${numericId}/reports`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          kategori: payload.kategori,
+          keterangan: payload.kategori === 'lainnya' ? (payload.keterangan ?? '') : null,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const resData = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const errCode = resData?.error?.code || 'REPORT_FAILED';
+        const errMsg = resData?.error?.message || 'Gagal mengirim laporan ke Modul M3';
+        const errFields = resData?.error?.fields || undefined;
+        throw new BusinessException(errCode, errMsg, response.status, errFields);
+      }
+
+      return {
+        partner_id: numericId,
+        kategori: payload.kategori,
+        keterangan: payload.kategori === 'lainnya' ? (payload.keterangan ?? null) : null,
+        message: resData?.message || 'Terima kasih, laporan Anda sudah kami terima.',
+      };
+    } catch (err: any) {
+      if (err instanceof BusinessException) throw err;
+      this.logger.error(
+        `Gagal mengirim laporan partner #${numericId} ke M3 (${this.baseUrl}): ${err?.message || err}`,
+      );
+      throw new BusinessException(
+        'M3_UNAVAILABLE',
+        'Layanan pelaporan Modul M3 sedang tidak dapat dihubungi',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
   }
 }

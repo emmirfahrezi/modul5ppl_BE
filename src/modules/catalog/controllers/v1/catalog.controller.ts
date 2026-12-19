@@ -1,9 +1,28 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
-import { ApiOperation, ApiTags, ApiParam, ApiOkResponse } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Ip,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiOperation,
+  ApiTags,
+  ApiParam,
+  ApiOkResponse,
+  ApiCreatedResponse,
+} from '@nestjs/swagger';
 import { Public } from '../../../../common/decorators/public.decorator';
 import { CatalogService } from '../../catalog.service';
 import { CatalogQueryDto } from '../../dto/catalog-query.dto';
 import { PartnerQueryDto } from '../../dto/partner-query.dto';
+import { ReportPartnerDto } from '../../dto/report-partner.dto';
 
 @ApiTags('Catalog')
 @Controller({
@@ -50,15 +69,51 @@ export class CatalogController {
   }
 
   @Public()
+  @Get('report-categories')
+  @Header('Cache-Control', 'public, max-age=300, s-maxage=600')
+  @ApiOperation({
+    summary: 'Daftar kategori laporan partner (M3-US4)',
+    description:
+      'Mengembalikan daftar enum kategori laporan pembeli beserta label bahasa Indonesia sesuai kontrak Modul M3 untuk dropdown form lapor toko',
+  })
+  @ApiOkResponse({ description: 'Daftar kategori laporan berhasil diambil' })
+  getReportCategories() {
+    return this.catalogService.getPartnerReportCategories();
+  }
+
+  @Public()
   @Get('partners/:id')
   @Header('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=60')
   @ApiOperation({
     summary: 'Detail profil partner BPU (Kontrak K-06)',
     description: 'Mengambil profil detail satu partner terverifikasi berdasarkan ID atau partner_id',
   })
-  @ApiParam({ name: 'id', type: String, example: 'PRT-20261108-A9F2' })
+  @ApiParam({ name: 'id', type: String, example: '1' })
   async getPartnerById(@Param('id') id: string) {
     return this.catalogService.getPartnerById(id);
+  }
+
+  @Public()
+  @Post('partners/:id/reports')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Laporkan toko/partner BPU ke Modul M3 (Publik / M3-US4)',
+    description:
+      'Meneruskan laporan pembeli terhadap toko/partner terverifikasi ke POST /api/m3/v1/partners/{id}/reports tanpa login. Satu perangkat maksimal 1 laporan per toko per hari (409 REPORT_DUPLICATE).',
+  })
+  @ApiParam({ name: 'id', type: String, example: '1', description: 'ID integer partner dari Modul M3' })
+  @ApiCreatedResponse({ description: 'Laporan pembeli berhasil diterima oleh Modul M3' })
+  async reportPartner(
+    @Param('id') id: string,
+    @Body() dto: ReportPartnerDto,
+    @Headers('user-agent') userAgent?: string,
+    @Headers('x-forwarded-for') forwardedFor?: string,
+    @Ip() ip?: string,
+  ) {
+    return this.catalogService.reportPartner(id, dto, {
+      userAgent,
+      forwardedFor: forwardedFor || ip,
+    });
   }
 
   @Public()

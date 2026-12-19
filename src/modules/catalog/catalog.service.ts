@@ -4,6 +4,7 @@ import { M3Service, PartnerDto } from '../integrations/m3.service';
 import { M4Service, ProductDto } from '../integrations/m4.service';
 import { CatalogQueryDto } from './dto/catalog-query.dto';
 import { PartnerQueryDto } from './dto/partner-query.dto';
+import { PARTNER_REPORT_CATEGORIES, ReportPartnerDto } from './dto/report-partner.dto';
 
 export interface CatalogOverviewDto {
   business_units: BusinessUnitDto[];
@@ -65,6 +66,18 @@ export class CatalogService {
       throw new NotFoundException(`Partner #${idOrPartnerId} tidak ditemukan`);
     }
     return partner;
+  }
+
+  getPartnerReportCategories() {
+    return PARTNER_REPORT_CATEGORIES;
+  }
+
+  async reportPartner(
+    idOrPartnerId: string | number,
+    dto: ReportPartnerDto,
+    clientMeta?: { userAgent?: string; forwardedFor?: string },
+  ) {
+    return this.m3Service.reportPartner(idOrPartnerId, dto, clientMeta);
   }
 
   /**

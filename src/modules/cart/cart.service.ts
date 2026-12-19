@@ -211,25 +211,53 @@ export class CartService {
       );
     }
 
-    // Siapkan payload sesuai spesifikasi kontrak K-04
-    const orderPayload = {
-      customer_id: customerId,
-      source: dto.source || 'website',
+    // Ambil detail produk aktif dari M4 untuk mendapatkan partner_id produk jika FE tidak mengirimkannya
+    const activeProducts = await this.m4Service.getActiveProducts();
+    const productMap = new Map(activeProducts.map((p) => [String(p.id), p]));
+    const firstProduct = productMap.get(String(cart.items[0].product_id));
+    const resolvedPartnerId =
+      dto.partner_id ||
+      (firstProduct?.partner_id !== undefined && firstProduct?.partner_id !== null
+        ? String(firstProduct.partner_id)
+        : '1');
+
+    // Siapkan payload sesuai endpoint terbaru M4: POST /api/m4/v1/checkouts (X-Service-Key)
+    const checkoutPayload = {
+      partner_id: resolvedPartnerId,
+      customer_name: dto.customer_name?.trim() || 'Guest Customer',
+      customer_phone: dto.customer_phone?.trim() || '+6281200000000',
+      shipping_address: dto.shipping_address?.trim() || 'Pengambilan di Unit Usaha BPU',
       items: cart.items.map((item) => ({
-        product_id: item.product_id,
-        qty: item.qty,
+        product_service_id: String(item.product_id),
+        quantity: item.qty,
       })),
     };
 
-    // AC 1: Kirim order ke Modul M4
-    const createdOrder = await this.m4Service.createOrderFromCart(orderPayload, authHeader);
+    // AC 1: Kirim checkout ke Modul M4 (POST /api/m4/v1/checkouts -> menghasilkan Invoice + Order + tracking_code 8 digit)
+    const createdCheckout = await this.m4Service.createCheckoutFromM5(checkoutPayload);
 
-    // Setelah Order berhasil dibentuk di M4, kosongkan keranjang customer di M5
+    // Setelah checkout berhasil dibentuk di M4, kosongkan keranjang customer di M5
     await this.prisma.cartItem.deleteMany({
       where: { cart_id: cart.id },
     });
 
-    return createdOrder;
+    return createdCheckout;
+  }
+
+  /**
+   * Proxy publik untuk melacak status tagihan & pesanan di M4 via kode lacak 8 digit
+   * GET /api/m5/v1/track/:kode -> GET /api/m4/v1/track/:kode (X-Service-Key)
+   */
+  async trackByCode(kode: string) {
+    return this.m4Service.trackOrderByCode(kode);
+  }
+
+  /**
+   * Proxy publik untuk memulai pembayaran Midtrans Snap via kode lacak 8 digit
+   * POST /api/m5/v1/track/:kode/payments -> POST /api/m4/v1/track/:kode/payments (X-Service-Key)
+   */
+  async createPaymentByTrackingCode(kode: string) {
+    return this.m4Service.createPaymentByTrackingCode(kode);
   }
 }
 

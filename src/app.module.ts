@@ -7,7 +7,7 @@ import appConfig from './config/app.config';
 import jwtConfig from './config/jwt.config';
 import { Module } from '@nestjs/common';
 
-// Common modules
+// Common modules.
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';

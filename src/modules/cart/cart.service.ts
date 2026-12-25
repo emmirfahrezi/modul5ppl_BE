@@ -211,15 +211,29 @@ export class CartService {
       );
     }
 
-    // Ambil detail produk aktif dari M4 untuk mendapatkan partner_id produk jika FE tidak mengirimkannya
+    // Ambil detail produk aktif dari M4 untuk validasi tipe PRODUCT dan mendapatkan partner_id otomatis
     const activeProducts = await this.m4Service.getActiveProducts();
     const productMap = new Map(activeProducts.map((p) => [String(p.id), p]));
+
+    const serviceItem = cart.items.find((item) => {
+      const prod = productMap.get(String(item.product_id));
+      return prod?.type && String(prod.type).toUpperCase() === 'SERVICE';
+    });
+    if (serviceItem) {
+      const prod = productMap.get(String(serviceItem.product_id));
+      throw new BusinessException(
+        'SERVICE_CHECKOUT_NOT_ALLOWED',
+        `Layanan "${prod?.name || serviceItem.product_id}" bertipe Jasa dan harus diajukan melalui formulir Permintaan Layanan (bukan checkout produk).`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+
     const firstProduct = productMap.get(String(cart.items[0].product_id));
     const resolvedPartnerId =
       dto.partner_id ||
       (firstProduct?.partner_id !== undefined && firstProduct?.partner_id !== null
         ? String(firstProduct.partner_id)
-        : '1');
+        : '00000000-0000-0000-0000-000000000002');
 
     // Siapkan payload sesuai endpoint terbaru M4: POST /api/m4/v1/checkouts (X-Service-Key)
     const checkoutPayload = {

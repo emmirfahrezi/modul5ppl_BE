@@ -22,6 +22,7 @@ export interface PartnerDto {
   email?: string;
   profil_usaha?: string;
   image_url?: string;
+  logo_url?: string;
   report_url?: string;
   status: string;
   created_at?: string;
@@ -315,8 +316,9 @@ export class M3Service {
                   phone: p.nomor_telepon_usaha || p.phone || '',
                   email_usaha: p.email_usaha || p.email || '',
                   email: p.email_usaha || p.email || '',
-                  profil_usaha: p.profil_usaha || p.image_url || '',
-                  image_url: p.profil_usaha || p.image_url || '',
+                  profil_usaha: p.logo_url || p.profil_usaha || p.image_url || '',
+                  image_url: p.logo_url || p.profil_usaha || p.image_url || '',
+                  logo_url: p.logo_url || p.profil_usaha || p.image_url || '',
                   status: p.status || 'terverifikasi',
                   created_at: p.created_at,
                   updated_at: p.updated_at,

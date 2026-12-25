@@ -282,7 +282,6 @@ components:
     ServiceRequestInput:
       type: object
       required:
-        - unit_usaha_id
         - customer_name
         - customer_email
         - customer_phone
@@ -291,11 +290,17 @@ components:
       properties:
         unit_usaha_id:
           type: integer
+          default: 1
           example: 1
-        service_id:
-          type: integer
+        partner_id:
+          type: string
           nullable: true
-          example: 50
+          description: ID Partner Jasa di Modul M4 (otomatis diambil dari service_id jika kosong)
+          example: "00000000-0000-0000-0000-000000000001"
+        service_id:
+          type: string
+          nullable: true
+          example: "146e7499-2ec7-4505-9cd0-203e1720b4b3"
         customer_name:
           type: string
           example: Budi Santoso

@@ -3,15 +3,28 @@ import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MinLength } from 'cla
 import { Transform, Type } from 'class-transformer';
 
 export class CreateServiceRequestDto {
-  @ApiProperty({ description: 'ID Unit Usaha tujuan (dari M2)', example: 1 })
-  @IsNotEmpty({ message: 'unit_usaha_id wajib diisi' })
+  @ApiPropertyOptional({
+    description: 'ID Unit Usaha tujuan (dari M2, default 1 jika langsung merujuk partner_id/service_id M4)',
+    example: 1,
+    default: 1,
+  })
+  @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'unit_usaha_id harus berupa angka bulat' })
-  unit_usaha_id: number;
+  unit_usaha_id?: number = 1;
+
+  @ApiPropertyOptional({
+    description: 'ID Partner Jasa di Modul M4 (opsional, otomatis diambil dari service_id jika kosong)',
+    example: '00000000-0000-0000-0000-000000000001',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined && value !== null ? String(value) : undefined))
+  @IsString({ message: 'partner_id harus berupa teks / UUID' })
+  partner_id?: string;
 
   @ApiPropertyOptional({
     description: 'ID Layanan spesifik dari M4 (UUID / opsional)',
-    example: '91180a0e-7b74-4178-9c3b-2f8a63a16a52',
+    example: '146e7499-2ec7-4505-9cd0-203e1720b4b3',
   })
   @IsOptional()
   @Transform(({ value }) => (value !== undefined && value !== null ? String(value) : undefined))
